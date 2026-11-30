@@ -65,7 +65,43 @@ export function TextButton({
   );
 }
 
+/** Rounded pill action for screen headers ("Add a med"). */
+export function PillAction({
+  label,
+  icon,
+  tone = 'solid',
+  ...rest
+}: Omit<PressableProps, 'children' | 'style'> & { label: string; icon?: IconName; tone?: 'solid' | 'light' }) {
+  const solid = tone === 'solid';
+  const fg = solid ? colors.onPrimary : colors.primary;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      {...rest}
+      style={({ pressed }) => [
+        styles.pill,
+        solid ? styles.pillSolid : styles.pillLight,
+        pressed && { opacity: 0.8 },
+      ]}
+    >
+      {icon && <Icon name={icon} size={solid ? 18 : 16} color={fg} strokeWidth={solid ? 2.2 : undefined} />}
+      <Text style={{ fontFamily: fonts.semibold, fontSize: solid ? 14 : 13, color: fg }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  pill: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+  },
+  pillSolid: { backgroundColor: colors.primary },
+  pillLight: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12 },
   base: {
     minHeight: 50,
     paddingHorizontal: 18,
