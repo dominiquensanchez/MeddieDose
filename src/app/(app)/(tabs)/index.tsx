@@ -6,7 +6,7 @@ import { BrandBar, Card, IconTile, Notice, PageHeader } from '@/components/Layou
 import { Screen } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import { useAuth } from '@/lib/auth';
-import { formatTime, friendlyDataError, listMedications, type Medication } from '@/lib/meds';
+import { dosesOn, formatAmount, formatQuantity, formatTime, friendlyDataError, listMedications, type Medication } from '@/lib/meds';
 import { useData } from '@/lib/useData';
 import { colors, fonts } from '@/theme';
 
@@ -38,29 +38,12 @@ function AccountButton({ initial }: { initial: string }) {
   );
 }
 
-type Slot = { id: string; label: string; time: string; meds: { name: string; detail: string }[] };
-
-/** Groups active, scheduled meds by dose time, earliest first. */
-function slotsFor(meds: Medication[]): Slot[] {
-  const slots = new Map<string, Slot>();
-  for (const m of meds) {
-    if (m.status !== 'active' || m.scheduleType !== 'scheduled') continue;
-    for (const t of m.times) {
-      const slot = slots.get(t.id) ?? { id: t.id, label: t.label, time: t.time, meds: [] };
-      slot.meds.push({ name: m.name, detail: [m.strength, m.reason].filter(Boolean).join(' · ') });
-      slots.set(t.id, slot);
-    }
-  }
-  return [...slots.values()].sort((a, b) => a.time.localeCompare(b.time));
-}
-
 export default function Today() {
   const { firstName } = useAuth();
   const { data: meds, error, loading, reload } = useData(listMedications);
   const now = new Date();
   const date = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  const slots = meds ? slotsFor(meds) : [];
-  const asNeeded = meds?.filter((m) => m.status === 'active' && m.scheduleType === 'as_needed') ?? [];
+  const { slots, asNeeded } = meds ? dosesOn(meds, now) : { slots: [], asNeeded: [] as Medication[] };
 
   return (
     <Screen inTabs>
@@ -90,15 +73,20 @@ export default function Today() {
       ) : (
         <>
           <Text variant="section">Today’s doses</Text>
-          {slots.map((s) => (
-            <Card key={s.id}>
+          {slots.map((slot) => (
+            <Card key={slot.key}>
               <Text variant="eyebrow">
-                {formatTime(s.time)} · {s.label}
+                {slot.label ? `${formatTime(slot.time)} · ${slot.label}` : formatTime(slot.time)}
               </Text>
-              {s.meds.map((m) => (
-                <View key={m.name + m.detail} style={{ gap: 2 }}>
-                  <Text variant="bodyStrong">{m.name}</Text>
-                  {m.detail ? <Text variant="meta" style={{ fontSize: 13 }}>{m.detail}</Text> : null}
+              {slot.items.map(({ med, amount }) => (
+                <View key={med.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                  <View style={{ gap: 2, flexShrink: 1 }}>
+                    <Text variant="bodyStrong">{med.strength ? `${med.name} ${med.strength}` : med.name}</Text>
+                    {med.reason ? <Text variant="meta" style={{ fontSize: 13 }}>{med.reason}</Text> : null}
+                  </View>
+                  <Text variant="meta" style={{ fontSize: 13 }}>
+                    {amount}
+                  </Text>
                 </View>
               ))}
             </Card>
@@ -107,13 +95,22 @@ export default function Today() {
             <Card>
               <Text variant="eyebrow">As needed</Text>
               {asNeeded.map((m) => (
-                <Text key={m.id} variant="bodyStrong">
-                  {m.strength ? `${m.name} ${m.strength}` : m.name}
-                </Text>
+                <View key={m.id} style={{ gap: 2 }}>
+                  <Text variant="bodyStrong">{m.strength ? `${m.name} ${m.strength}` : m.name}</Text>
+                  <Text variant="meta" style={{ fontSize: 13 }}>
+                    {[
+                      formatAmount(m.doseQuantity ?? 1, m.doseUnit),
+                      m.intervalHours ? `at least ${formatQuantity(m.intervalHours)} hr apart` : null,
+                      m.maxPerDay ? `up to ${m.maxPerDay} a day` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                </View>
               ))}
             </Card>
           )}
-          <Text variant="fineprint">Marking doses as taken, later or skipped is coming next.</Text>
+          <Text variant="fineprint">Logging doses (taken, later, skipped, and “I took it” for as-needed meds) is coming next.</Text>
         </>
       )}
     </Screen>

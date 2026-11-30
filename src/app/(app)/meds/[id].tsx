@@ -9,7 +9,12 @@ import { Screen } from '@/components/Screen';
 import { Text } from '@/components/Text';
 import {
   deleteMedication,
+  formatAmount,
+  formatDays,
+  formatQuantity,
   formatTime,
+  intervalTimes,
+  type Medication,
   friendlyDataError,
   getMedication,
   restartMedication,
@@ -36,6 +41,58 @@ function confirmDelete(name: string, onYes: () => void) {
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: onYes },
   ]);
+}
+
+
+function Row({ left, right, sub }: { left: string; right: string; sub?: string }) {
+  return (
+    <View style={{ gap: 2 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+        <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
+          {left}
+        </Text>
+        <Text variant="body" color={colors.muted}>
+          {right}
+        </Text>
+      </View>
+      {sub ? <Text variant="meta">{sub}</Text> : null}
+    </View>
+  );
+}
+
+/** Spells out the schedule in full: every line, the interval times, or the as-needed rules. */
+function ScheduleDetails({ med }: { med: Medication }) {
+  const amount = (q: number | null) => formatAmount(q ?? 1, med.doseUnit);
+  if (med.scheduleType === 'as_needed') {
+    const rules = [
+      med.intervalHours ? `At least ${formatQuantity(med.intervalHours)} hours apart` : null,
+      med.maxPerDay ? `No more than ${med.maxPerDay} a day` : null,
+    ].filter(Boolean);
+    return <Row left="As needed" right={amount(med.doseQuantity)} sub={rules.join(' · ') || undefined} />;
+  }
+  if (med.scheduleType === 'interval' && med.intervalHours && med.intervalStart) {
+    const times = intervalTimes(med.intervalHours, med.intervalStart, med.whileAwake, med.intervalEnd);
+    return (
+      <Row
+        left={`Every ${formatQuantity(med.intervalHours)} hours${med.whileAwake ? ', while awake' : ''}`}
+        right={amount(med.doseQuantity)}
+        sub={times.map(formatTime).join(', ')}
+      />
+    );
+  }
+  if (med.lines.length === 0) return <Text variant="body">No dose time set</Text>;
+  return (
+    <>
+      {med.lines.map((l, i) => (
+        <Row
+          key={`${l.doseTime.id}-${i}`}
+          left={`${l.doseTime.label} · ${formatTime(l.doseTime.time)}`}
+          right={amount(l.quantity)}
+          sub={formatDays(l.days)}
+        />
+      ))}
+    </>
+  );
 }
 
 export default function MedDetail() {
@@ -99,22 +156,16 @@ export default function MedDetail() {
         </Notice>
       )}
 
+      {med.directions ? (
+        <Card tone="soft" style={{ gap: 6 }}>
+          <Text variant="eyebrow">On your label</Text>
+          <Text variant="body">{med.directions}</Text>
+        </Card>
+      ) : null}
+
       <Card>
         <Text variant="eyebrow">When you take it</Text>
-        {med.scheduleType === 'as_needed' ? (
-          <Text variant="body">As needed</Text>
-        ) : med.times.length === 0 ? (
-          <Text variant="body">No dose time set</Text>
-        ) : (
-          med.times.map((t) => (
-            <View key={t.id} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text variant="bodyStrong">{t.label}</Text>
-              <Text variant="body" color={colors.muted}>
-                {formatTime(t.time)}
-              </Text>
-            </View>
-          ))
-        )}
+        <ScheduleDetails med={med} />
         {med.isSupplement && <Text variant="meta">Supplement</Text>}
       </Card>
 

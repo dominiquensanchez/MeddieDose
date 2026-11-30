@@ -1,30 +1,52 @@
 import { supabase } from './supabase';
 
-/** A named time of day, e.g. "Wake up" at 07:00. `time` is "HH:MM" in 24-hour form. */
+/** A named time of day from the person's own routine, e.g. "Wake up" at 07:00. `time` is "HH:MM" (24-hour). */
 export type DoseTime = { id: string; label: string; time: string };
+
+export type ScheduleType = 'scheduled' | 'interval' | 'as_needed';
+
+/** One line of a scheduled med: a dose time, the days it applies (null = every day), and how much. */
+export type ScheduleLine = { doseTime: DoseTime; days: number[] | null; quantity: number };
 
 export type Medication = {
   id: string;
   name: string;
   strength: string | null;
   reason: string | null;
+  directions: string | null;
   isSupplement: boolean;
-  scheduleType: 'scheduled' | 'as_needed';
+  scheduleType: ScheduleType;
+  doseUnit: string;
+  /** Interval and as-needed meds: how much per dose. */
+  doseQuantity: number | null;
+  /** Interval: hours between doses. As needed: minimum hours between doses (optional). */
+  intervalHours: number | null;
+  intervalStart: string | null;
+  intervalEnd: string | null;
+  whileAwake: boolean;
+  /** As needed: the most doses in a day (optional). */
+  maxPerDay: number | null;
   status: 'active' | 'stopped';
   stoppedOn: string | null;
   stoppedReason: string | null;
-  /** Dose times this med is taken at, earliest first. */
-  times: (DoseTime & { quantity: number })[];
+  /** Scheduled meds: their lines, earliest time first. */
+  lines: ScheduleLine[];
 };
 
-/** Times offered the first time someone adds a med. They're saved only when picked. */
-export const suggestedDoseTimes: Omit<DoseTime, 'id'>[] = [
+/** Offered in "Set up your day" the first time only. Every time can be changed before saving. */
+export const starterDay: Omit<DoseTime, 'id'>[] = [
   { label: 'Wake up', time: '07:00' },
-  { label: 'Breakfast', time: '08:30' },
+  { label: 'Breakfast', time: '08:00' },
   { label: 'Lunch', time: '12:00' },
   { label: 'Dinner', time: '18:00' },
   { label: 'Bedtime', time: '22:00' },
 ];
+
+export const doseUnits = ['tablet', 'capsule', 'mL', 'puff', 'drop', 'unit', 'patch'] as const;
+
+/* ---------------------------------------------------------------------------
+ * Formatting
+ * ------------------------------------------------------------------------- */
 
 export function formatTime(time: string) {
   const [h, m] = time.split(':').map(Number);
@@ -33,39 +55,158 @@ export function formatTime(time: string) {
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
-/** "Once daily · 7:00 AM · anxiety" */
+const fractions: Record<string, string> = { '0.25': '¼', '0.5': '½', '0.75': '¾' };
+
+/** 0.5 → "½", 1.5 → "1½", 2 → "2". */
+export function formatQuantity(q: number) {
+  const whole = Math.floor(q);
+  const frac = Math.round((q - whole) * 100) / 100;
+  const fracText = fractions[String(frac)];
+  if (frac === 0) return String(whole);
+  if (fracText) return whole === 0 ? fracText : `${whole}${fracText}`;
+  return String(q);
+}
+
+/** "1 tablet", "½ tablet", "2 tablets", "5 mL". */
+export function formatAmount(q: number, unit: string) {
+  const noPlural = unit === 'mL';
+  const plural = !noPlural && q > 1 ? `${unit}s` : unit;
+  return `${formatQuantity(q)} ${plural}`;
+}
+
+export const dayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const dayLong = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** null → "Every day"; [1,3,5] → "Mon, Wed, Fri"; weekdays and weekends get their own words. */
+export function formatDays(days: number[] | null) {
+  if (!days || days.length === 7) return 'Every day';
+  const sorted = [...days].sort((a, b) => a - b);
+  const key = sorted.join(',');
+  if (key === '1,2,3,4,5') return 'Weekdays';
+  if (key === '0,6') return 'Weekends';
+  return sorted.map((d) => dayShort[d]).join(', ');
+}
+
+const toMinutes = (t: string) => {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + m;
+};
+const fromMinutes = (n: number) => {
+  const m = ((Math.round(n) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Dose times for an every-N-hours med.
+ * Round the clock: from the start time, every N hours, for one day (e.g. 6:00, 14:00, 22:00).
+ * While awake: from the start time up to and including the end time.
+ */
+export function intervalTimes(hours: number, start: string, whileAwake: boolean, end: string | null): string[] {
+  const step = hours * 60;
+  if (step <= 0) return [];
+  const s = toMinutes(start);
+  const times: string[] = [];
+  if (whileAwake && end) {
+    let e = toMinutes(end);
+    if (e < s) e += 1440; // awake window crosses midnight
+    for (let t = s; t <= e && times.length < 48; t += step) times.push(fromMinutes(t));
+  } else {
+    for (let t = s; t < s + 1440 && times.length < 48; t += step) times.push(fromMinutes(t));
+  }
+  return times.sort();
+}
+
+/** One-line summary for lists: "Twice daily · 8:00 AM, 6:00 PM · blood pressure". */
 export function scheduleSummary(med: Medication) {
   const parts: string[] = [];
-  if (med.scheduleType === 'as_needed') parts.push('As needed');
-  else if (med.times.length === 0) parts.push('No dose time set');
-  else {
-    const n = med.times.length;
-    parts.push(n === 1 ? 'Once daily' : n === 2 ? 'Twice daily' : `${n} times a day`);
-    parts.push(med.times.map((t) => formatTime(t.time)).join(', '));
+  if (med.scheduleType === 'as_needed') {
+    parts.push('As needed');
+    if (med.intervalHours) parts.push(`at least ${formatQuantity(med.intervalHours)} hr apart`);
+  } else if (med.scheduleType === 'interval' && med.intervalHours && med.intervalStart) {
+    parts.push(`Every ${formatQuantity(med.intervalHours)} hours${med.whileAwake ? ' while awake' : ''}`);
+  } else if (med.lines.length === 0) {
+    parts.push('No dose time set');
+  } else {
+    const times = [...new Set(med.lines.map((l) => l.doseTime.time))].sort();
+    const n = times.length;
+    parts.push(n === 1 ? 'Once a day' : n === 2 ? 'Twice a day' : `${n} times a day`);
+    parts.push(times.map(formatTime).join(', '));
+    const allDays = med.lines.every((l) => !l.days);
+    if (!allDays) parts.push('on set days');
   }
   if (med.reason) parts.push(med.reason);
   return parts.join(' · ');
 }
+
+/* ---------------------------------------------------------------------------
+ * Today
+ * ------------------------------------------------------------------------- */
+
+export type TodayItem = { med: Medication; amount: string };
+export type TodaySlot = { key: string; time: string; label: string | null; items: TodayItem[] };
+
+/** Active meds due on `date`, grouped by time. Named dose times keep their name; interval doses show the time only. */
+export function dosesOn(meds: Medication[], date: Date): { slots: TodaySlot[]; asNeeded: Medication[] } {
+  const weekday = date.getDay();
+  const slots = new Map<string, TodaySlot>();
+  const add = (key: string, time: string, label: string | null, item: TodayItem) => {
+    const slot = slots.get(key) ?? { key, time, label, items: [] };
+    slot.items.push(item);
+    slots.set(key, slot);
+  };
+  for (const med of meds) {
+    if (med.status !== 'active') continue;
+    if (med.scheduleType === 'scheduled') {
+      for (const line of med.lines) {
+        if (line.days && !line.days.includes(weekday)) continue;
+        add(line.doseTime.id, line.doseTime.time, line.doseTime.label, { med, amount: formatAmount(line.quantity, med.doseUnit) });
+      }
+    } else if (med.scheduleType === 'interval' && med.intervalHours && med.intervalStart) {
+      for (const t of intervalTimes(med.intervalHours, med.intervalStart, med.whileAwake, med.intervalEnd)) {
+        add(`at:${t}`, t, null, { med, amount: formatAmount(med.doseQuantity ?? 1, med.doseUnit) });
+      }
+    }
+  }
+  return {
+    slots: [...slots.values()].sort((a, b) => a.time.localeCompare(b.time)),
+    asNeeded: meds.filter((m) => m.status === 'active' && m.scheduleType === 'as_needed'),
+  };
+}
+
+/* ---------------------------------------------------------------------------
+ * Database
+ * ------------------------------------------------------------------------- */
 
 function client() {
   if (!supabase) throw new Error('Supabase is not configured.');
   return supabase;
 }
 
-const hhmm = (t: string) => t.slice(0, 5);
-const byTime = (a: { time: string }, b: { time: string }) => a.time.localeCompare(b.time);
+const hhmm = (t: string | null) => (t ? t.slice(0, 5) : null);
 
 type MedRow = {
   id: string;
   name: string;
   strength: string | null;
   reason: string | null;
+  directions: string | null;
   is_supplement: boolean;
-  schedule_type: 'scheduled' | 'as_needed';
+  schedule_type: ScheduleType;
+  dose_unit: string;
+  dose_quantity: number | null;
+  interval_hours: number | null;
+  interval_start: string | null;
+  interval_end: string | null;
+  interval_while_awake: boolean;
+  max_doses_per_day: number | null;
   status: 'active' | 'stopped';
   stopped_on: string | null;
   stopped_reason: string | null;
-  medication_schedules: { quantity: number; dose_times: { id: string; label: string; time_of_day: string } | null }[];
+  medication_schedules: {
+    quantity: number;
+    days_of_week: number[] | null;
+    dose_times: { id: string; label: string; time_of_day: string } | null;
+  }[];
 };
 
 function toMedication(row: MedRow): Medication {
@@ -74,20 +215,32 @@ function toMedication(row: MedRow): Medication {
     name: row.name,
     strength: row.strength,
     reason: row.reason,
+    directions: row.directions,
     isSupplement: row.is_supplement,
     scheduleType: row.schedule_type,
+    doseUnit: row.dose_unit,
+    doseQuantity: row.dose_quantity === null ? null : Number(row.dose_quantity),
+    intervalHours: row.interval_hours === null ? null : Number(row.interval_hours),
+    intervalStart: hhmm(row.interval_start),
+    intervalEnd: hhmm(row.interval_end),
+    whileAwake: row.interval_while_awake,
+    maxPerDay: row.max_doses_per_day,
     status: row.status,
     stoppedOn: row.stopped_on,
     stoppedReason: row.stopped_reason,
-    times: row.medication_schedules
+    lines: row.medication_schedules
       .filter((s) => s.dose_times)
-      .map((s) => ({ id: s.dose_times!.id, label: s.dose_times!.label, time: hhmm(s.dose_times!.time_of_day), quantity: Number(s.quantity) }))
-      .sort(byTime),
+      .map((s) => ({
+        doseTime: { id: s.dose_times!.id, label: s.dose_times!.label, time: hhmm(s.dose_times!.time_of_day)! },
+        days: s.days_of_week,
+        quantity: Number(s.quantity),
+      }))
+      .sort((a, b) => a.doseTime.time.localeCompare(b.doseTime.time)),
   };
 }
 
 const medSelect =
-  'id, name, strength, reason, is_supplement, schedule_type, status, stopped_on, stopped_reason, medication_schedules(quantity, dose_times(id, label, time_of_day))';
+  'id, name, strength, reason, directions, is_supplement, schedule_type, dose_unit, dose_quantity, interval_hours, interval_start, interval_end, interval_while_awake, max_doses_per_day, status, stopped_on, stopped_reason, medication_schedules(quantity, days_of_week, dose_times(id, label, time_of_day))';
 
 export async function listMedications(): Promise<Medication[]> {
   const { data, error } = await client().from('medications').select(medSelect).order('name');
@@ -104,68 +257,100 @@ export async function getMedication(id: string): Promise<Medication | null> {
 export async function listDoseTimes(): Promise<DoseTime[]> {
   const { data, error } = await client().from('dose_times').select('id, label, time_of_day');
   if (error) throw error;
-  return data.map((d) => ({ id: d.id, label: d.label, time: hhmm(d.time_of_day) })).sort(byTime);
+  return data
+    .map((d) => ({ id: d.id, label: d.label, time: hhmm(d.time_of_day)! }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+}
+
+export async function addDoseTimes(times: Omit<DoseTime, 'id'>[]): Promise<DoseTime[]> {
+  const { data, error } = await client()
+    .from('dose_times')
+    .insert(times.map((t) => ({ label: t.label.trim(), time_of_day: t.time })))
+    .select('id, label, time_of_day');
+  if (error) throw error;
+  return data.map((d) => ({ id: d.id, label: d.label, time: hhmm(d.time_of_day)! }));
+}
+
+export async function updateDoseTime(id: string, change: Omit<DoseTime, 'id'>) {
+  const { error } = await client()
+    .from('dose_times')
+    .update({ label: change.label.trim(), time_of_day: change.time })
+    .eq('id', id);
+  if (error) throw error;
+}
+
+/** Removing a dose time also removes it from every med scheduled at it. */
+export async function deleteDoseTime(id: string) {
+  const { error } = await client().from('dose_times').delete().eq('id', id);
+  if (error) throw error;
 }
 
 export type NewMedication = {
   name: string;
   strength?: string;
   reason?: string;
+  directions?: string;
   isSupplement: boolean;
-  scheduleType: 'scheduled' | 'as_needed';
-  /** Existing dose times (with id) and new ones to create (without). */
-  times: ({ id: string } | Omit<DoseTime, 'id'>)[];
-};
+  doseUnit: string;
+} & (
+  | { scheduleType: 'scheduled'; lines: { doseTimeId: string; days: number[] | null; quantity: number }[] }
+  | { scheduleType: 'interval'; quantity: number; hours: number; start: string; whileAwake: boolean; end: string | null }
+  | { scheduleType: 'as_needed'; quantity: number; minHours: number | null; maxPerDay: number | null }
+);
 
 export async function addMedication(input: NewMedication): Promise<string> {
   const db = client();
+  const base = {
+    name: input.name.trim(),
+    strength: input.strength?.trim() || null,
+    reason: input.reason?.trim() || null,
+    directions: input.directions?.trim() || null,
+    is_supplement: input.isSupplement,
+    dose_unit: input.doseUnit,
+    schedule_type: input.scheduleType,
+  };
+  const extra =
+    input.scheduleType === 'interval'
+      ? {
+          dose_quantity: input.quantity,
+          interval_hours: input.hours,
+          interval_start: input.start,
+          interval_while_awake: input.whileAwake,
+          interval_end: input.whileAwake ? input.end : null,
+        }
+      : input.scheduleType === 'as_needed'
+        ? { dose_quantity: input.quantity, interval_hours: input.minHours, max_doses_per_day: input.maxPerDay }
+        : {};
 
-  // 1. Save any new dose times first, so the med can point at them.
-  const fresh = input.times.filter((t): t is Omit<DoseTime, 'id'> => !('id' in t));
-  let created: { id: string }[] = [];
-  if (fresh.length) {
-    const { data, error } = await db
-      .from('dose_times')
-      .insert(fresh.map((t) => ({ label: t.label.trim(), time_of_day: t.time })))
-      .select('id');
-    if (error) throw error;
-    created = data;
-  }
-  const timeIds = [...input.times.filter((t): t is { id: string } => 'id' in t).map((t) => t.id), ...created.map((c) => c.id)];
+  const { data: med, error } = await db.from('medications').insert({ ...base, ...extra }).select('id').single();
+  if (error) throw error;
 
-  // 2. Save the med.
-  const { data: med, error: medError } = await db
-    .from('medications')
-    .insert({
-      name: input.name.trim(),
-      strength: input.strength?.trim() || null,
-      reason: input.reason?.trim() || null,
-      is_supplement: input.isSupplement,
-      schedule_type: input.scheduleType,
-    })
-    .select('id')
-    .single();
-  if (medError) throw medError;
-
-  // 3. Link it to its dose times. If that fails, remove the half-saved med.
-  if (input.scheduleType === 'scheduled' && timeIds.length) {
-    const { error } = await db
-      .from('medication_schedules')
-      .insert(timeIds.map((dose_time_id) => ({ medication_id: med.id, dose_time_id })));
-    if (error) {
+  if (input.scheduleType === 'scheduled' && input.lines.length) {
+    const { error: linesError } = await db.from('medication_schedules').insert(
+      input.lines.map((l) => ({
+        medication_id: med.id,
+        dose_time_id: l.doseTimeId,
+        days_of_week: l.days,
+        quantity: l.quantity,
+      })),
+    );
+    if (linesError) {
+      // Don't leave a med with no schedule behind.
       await db.from('medications').delete().eq('id', med.id);
-      throw error;
+      throw linesError;
     }
   }
   return med.id;
 }
 
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export async function stopMedication(id: string, reason: string) {
-  const today = new Date();
-  const stoppedOn = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const { error } = await client()
     .from('medications')
-    .update({ status: 'stopped', stopped_on: stoppedOn, stopped_reason: reason })
+    .update({ status: 'stopped', stopped_on: localDate(), stopped_reason: reason })
     .eq('id', id);
   if (error) throw error;
 }
@@ -188,8 +373,10 @@ export function friendlyDataError(e: unknown) {
   const raw = typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e);
   const msg = raw.toLowerCase();
   if (msg.includes('fetch') || msg.includes('network')) return 'We couldn’t reach MeddieDose. Check your connection and try again.';
-  if (msg.includes('dose_times_user_id_label_key')) return 'You already have a dose time with that name. Pick it from the list instead.';
-  if (msg.includes('schema cache') || (msg.includes('relation') && msg.includes('does not exist')))
-    return 'The database isn’t set up for this yet. (Developer: apply the latest migration.)';
+  if (msg.includes('dose_times_user_id_label_key')) return 'You already have a dose time with that name. Pick a different name.';
+  if (msg.includes('medication_schedules_med_time_days_key'))
+    return 'Two lines use the same time on the same days. Combine them, or change the days.';
+  if (msg.includes('schema cache') || msg.includes('column') || (msg.includes('relation') && msg.includes('does not exist')))
+    return 'The database isn’t up to date yet. (Developer: merge the latest migration.)';
   return 'Something went wrong. Please try again.';
 }

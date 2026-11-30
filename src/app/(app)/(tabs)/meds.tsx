@@ -1,7 +1,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 
-import { Button, PillAction } from '@/components/Button';
+import { Button, PillAction, TextButton } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { BrandBar, Card, IconTile, Notice, PageHeader } from '@/components/Layout';
 import { Screen } from '@/components/Screen';
@@ -84,6 +84,7 @@ export default function MyMeds() {
         </Card>
       ) : (
         <>
+          <TextButton label="My dose times" align="start" onPress={() => router.push('/times')} />
           {active.length > 0 && (
             <View style={{ gap: 12 }}>
               <Text variant="section">My medications</Text>
