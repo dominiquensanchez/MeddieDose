@@ -33,7 +33,16 @@ npm run lint       # lint
   - `(app)/`: everything that needs an account. `(tabs)/` holds the five tabs.
 - `src/components/`: shared building blocks (Screen, Text, Button, TextField, Card, TabBar, Icon).
 - `src/theme/`: colors, fonts, radii and spacing from the design.
-- `src/lib/supabase.ts`: the Supabase connection. `src/lib/auth.tsx`: who's signed in.
+- `src/lib/supabase.ts`: the Supabase connection. `src/lib/auth.tsx`: who's signed in. `src/lib/meds.ts`: reading and saving medications.
+- `supabase/`: database migrations and local Supabase settings.
+
+## Database
+
+The database is defined in `supabase/migrations/`, one SQL file per change. Each file creates tables and their Row Level Security rules, so every person can read and change only their own rows.
+
+When a branch with a new migration is merged into `main`, Supabase's GitHub integration applies it to the project's database. To apply one by hand instead, paste the file into the Supabase dashboard's **SQL Editor** and run it.
+
+Current tables: `medications`, `dose_times` (each person's named times of day), and `medication_schedules` (which med is taken at which time).
 
 ## Keys and secrets
 
