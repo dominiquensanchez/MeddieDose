@@ -1,41 +1,40 @@
 # MeddieDose
 
-A mobile-first prototype of MeddieDose: track your medications your way, log concerns as they happen, and bring them to your care team.
+A phone app for keeping track of your medications your way, logging concerns as they happen, and bringing them to your care team.
 
-Built with React 18, TypeScript, Vite and React Router. It runs as a phone-width web app (390–430 px column, centred on larger screens).
+Built with [Expo](https://expo.dev) (React Native + TypeScript) and [Supabase](https://supabase.com) for accounts and data. The original clickable design prototype is on the `prototype` branch.
 
-## Run it
+## Run it on your phone
+
+1. Install **Expo Go** on your phone (App Store / Play Store).
+2. On your computer, in this folder:
+
+   ```bash
+   npm install
+   cp .env.example .env   # then fill in your Supabase URL and key
+   npx expo start
+   ```
+
+3. Scan the QR code: with the Camera app on iPhone, or from inside Expo Go on Android. Your phone and computer need to be on the same Wi-Fi.
+
+Press `w` in the terminal to open it in a web browser instead.
+
+## Checks
 
 ```bash
-npm install
-npm run dev
+npx tsc --noEmit   # typecheck
+npm run lint       # lint
 ```
 
-`npm run build` type-checks and builds to `dist/`.
+## Where things are
 
-## Structure
+- `src/app/`: screens. Every file is a route (Expo Router).
+  - `(auth)/`: Welcome, Create account, Sign in. Only for signed-out people.
+  - `(app)/`: everything that needs an account. `(tabs)/` holds the five tabs.
+- `src/components/`: shared building blocks (Screen, Text, Button, TextField, Card, TabBar, Icon).
+- `src/theme/`: colors, fonts, radii and spacing from the design.
+- `src/lib/supabase.ts`: the Supabase connection. `src/lib/auth.tsx`: who's signed in.
 
-- `src/styles/tokens.css`: colors, type, radii and spacing from the design (cream `#F7F4EE`, slate blue `#36557A`, ink `#1A2533`; Lora headings over Inter body).
-- `src/styles/components.css`: styles for the shared components.
-- `src/components/`: `Screen` (scroll area, dock and tab bar), `TabBar`, headers, `Button`/`PillAction`, chip groups, form fields, tags and cards, and the `Icon` set.
-- `src/screens/`: one file per screen.
-- `src/routes.ts`: every path in one place.
-- `src/data.ts`: sample data (Amber's meds, refills, visit and concerns).
+## Keys and secrets
 
-## Screens
-
-| Flow | Path |
-| --- | --- |
-| Welcome | `/` |
-| Today | `/today` |
-| Daily check-in | `/today/check-in` |
-| My routine (MeddieAI suggests → you approve) | `/today/routine` |
-| Log a concern → Concern saved | `/concerns/new`, `/concerns/saved` |
-| MeddieAI | `/meddie` |
-| My List → Appointment mode → After the visit | `/my-list`, `/my-list/appointment`, `/my-list/after-visit` |
-| Appointments → Add a visit | `/appointments`, `/appointments/new` |
-| MyMeds → Add a med / Add a refill | `/meds`, `/meds/new`, `/meds/refills/new` |
-| Sertraline detail → Ask a question | `/meds/sertraline`, `/meds/sertraline/ask` |
-| Circles → Starting sertraline → Write a post | `/circles`, `/circles/starting-sertraline`, `/circles/starting-sertraline/post` |
-
-State is local to each screen, as in the prototype; nothing is saved between screens yet.
+`.env` holds only the Supabase URL and the publishable key, which are designed to be public. AI provider keys for MeddieAI will live on Supabase's servers (in an Edge Function), never in the app.

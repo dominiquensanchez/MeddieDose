@@ -1,33 +1,60 @@
-import { Link } from 'react-router-dom';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { BottomTabBarProps } from 'expo-router/js-tabs';
+
+import { colors, fonts } from '@/theme';
 import { Icon, type IconName } from './Icon';
-import { routes } from '../routes';
+import { Text } from './Text';
 
-export type Tab = 'today' | 'meds' | 'meddie' | 'list' | 'circles';
+const tabIcons: Record<string, IconName> = {
+  index: 'calendar',
+  meds: 'pill',
+  meddie: 'sparkle',
+  'my-list': 'clipboard',
+  circles: 'people',
+};
 
-const tabs: { id: Tab; label: string; icon: IconName; to: string }[] = [
-  { id: 'today', label: 'Today', icon: 'calendar', to: routes.today },
-  { id: 'meds', label: 'MyMeds', icon: 'pill', to: routes.meds },
-  { id: 'meddie', label: 'MeddieAI', icon: 'sparkle', to: routes.meddie },
-  { id: 'list', label: 'My List', icon: 'clipboard', to: routes.myList },
-  { id: 'circles', label: 'Circles', icon: 'people', to: routes.circles },
-];
-
-export function TabBar({ active }: { active?: Tab }) {
+/** The five-tab bar from the design: icon in a pill when selected, label underneath. */
+export function TabBar({ state, descriptors, navigateToTab }: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
   return (
-    <nav aria-label="Main" className="tabbar">
-      {tabs.map((t) => (
-        <Link
-          key={t.id}
-          to={t.to}
-          className="tabbar__item"
-          aria-current={t.id === active ? 'page' : undefined}
-        >
-          <span className="tabbar__icon">
-            <Icon name={t.icon} />
-          </span>
-          <span className="tabbar__label">{t.label}</span>
-        </Link>
-      ))}
-    </nav>
+    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 18) }]}>
+      {state.routes.map((route, index) => {
+        const focused = state.index === index;
+        const label = descriptors[route.key].options.title ?? route.name;
+        const color = focused ? colors.primary : colors.muted;
+        return (
+          <Pressable
+            key={route.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: focused }}
+            accessibilityLabel={label}
+            onPress={() => {
+              if (!focused) navigateToTab(route.key);
+            }}
+            style={styles.item}
+          >
+            <View style={[styles.iconPill, focused && { backgroundColor: colors.primarySoft }]}>
+              <Icon name={tabIcons[route.name] ?? 'calendar'} color={color} />
+            </View>
+            <Text style={[styles.label, { color, fontFamily: focused ? fonts.bold : fonts.medium }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    paddingTop: 6,
+    paddingHorizontal: 6,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  item: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  iconPill: { width: 56, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  label: { fontSize: 11 },
+});
