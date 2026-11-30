@@ -1,90 +1,85 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { ActivityIndicator, Pressable, StyleSheet, View, type PressableProps } from 'react-native';
+
+import { colors, fonts, radius } from '@/theme';
 import { Icon, type IconName } from './Icon';
+import { Text } from './Text';
 
-type Variant = 'primary' | 'outline' | 'neutral' | 'inverse' | 'plain';
+type Variant = 'primary' | 'outline' | 'plain';
 
-type CommonProps = {
+type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
+  label: string;
   variant?: Variant;
-  size?: 'lg' | 'md';
   icon?: IconName;
-  className?: string;
-  children: ReactNode;
+  loading?: boolean;
 };
 
-function classes({ variant = 'primary', size = 'lg', className }: CommonProps) {
-  return ['btn', `btn--${variant}`, size === 'md' && 'btn--md', className].filter(Boolean).join(' ');
-}
-
-/** Full-width action. Renders a router link when `to` is set, a <button> otherwise. */
-export function Button(
-  props: CommonProps & ({ to: string } | ({ to?: undefined } & ButtonHTMLAttributes<HTMLButtonElement>)),
-) {
-  const iconSize = props.size === 'md' ? 18 : 20;
-  const content = (
-    <>
-      {props.icon && <Icon name={props.icon} size={iconSize} />}
-      {props.children}
-    </>
-  );
-  if (props.to !== undefined) {
-    return (
-      <Link to={props.to} className={classes(props)}>
-        {content}
-      </Link>
-    );
-  }
-  const { variant: _v, size: _s, icon: _i, className: _c, children: _ch, to: _t, ...rest } = props;
+/** Full-width action, 50pt tall. */
+export function Button({ label, variant = 'primary', icon, loading, disabled, ...rest }: ButtonProps) {
+  const fg = variant === 'primary' ? colors.onPrimary : variant === 'outline' ? colors.primary : colors.muted;
+  const off = disabled || loading;
   return (
-    <button type="button" {...rest} className={classes(props)}>
-      {content}
-    </button>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!off, busy: !!loading }}
+      disabled={off}
+      {...rest}
+      style={({ pressed }) => [
+        styles.base,
+        styles[variant],
+        pressed && variant === 'primary' && { backgroundColor: colors.primaryPressed },
+        pressed && variant !== 'primary' && { opacity: 0.7 },
+        off && styles.disabled,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator color={fg} />
+      ) : (
+        <View style={styles.row}>
+          {icon && <Icon name={icon} size={20} color={fg} />}
+          <Text style={[styles.label, { color: fg }, variant === 'plain' && { fontSize: 14 }]}>{label}</Text>
+        </View>
+      )}
+    </Pressable>
   );
 }
 
-/** Rounded pill action used in screen headers ("Log a concern", "Edit times"). */
-export function PillAction({
-  to,
-  icon,
-  tone = 'solid',
-  children,
-  ...rest
-}: {
-  to?: string;
-  icon?: IconName;
-  tone?: 'solid' | 'light' | 'soft';
-  children: ReactNode;
-} & ButtonHTMLAttributes<HTMLButtonElement>) {
-  const className = `pill-action${tone === 'solid' ? '' : ` pill-action--${tone}`}`;
-  const content = (
-    <>
-      {icon && <Icon name={icon} size={tone === 'solid' ? 18 : 16} />}
-      {children}
-    </>
-  );
-  return to ? (
-    <Link to={to} className={className}>
-      {content}
-    </Link>
-  ) : (
-    <button type="button" className={className} {...rest}>
-      {content}
-    </button>
-  );
-}
-
-export function TextLink({
-  to,
+/** Small text action ("Forgot password?", "Sign in instead"). */
+export function TextButton({
+  label,
   align = 'center',
-  children,
-}: {
-  to: string;
-  align?: 'center' | 'start';
-  children: ReactNode;
-}) {
+  ...rest
+}: Omit<PressableProps, 'children' | 'style'> & { label: string; align?: 'center' | 'start' }) {
   return (
-    <Link to={to} className={`text-link text-link--${align}`}>
-      {children}
-    </Link>
+    <Pressable
+      accessibilityRole="button"
+      hitSlop={8}
+      {...rest}
+      style={({ pressed }) => [
+        styles.textBtn,
+        { alignSelf: align === 'center' ? 'center' : 'flex-start' },
+        pressed && { opacity: 0.6 },
+      ]}
+    >
+      <Text variant="link">{label}</Text>
+    </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  base: {
+    minHeight: 50,
+    paddingHorizontal: 18,
+    borderRadius: radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+  },
+  primary: { backgroundColor: colors.primary },
+  outline: { backgroundColor: 'transparent' },
+  plain: { backgroundColor: 'transparent', borderColor: 'transparent', minHeight: 44 },
+  disabled: { opacity: 0.5 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  label: { fontFamily: fonts.semibold, fontSize: 15 },
+  textBtn: { minHeight: 44, justifyContent: 'center' },
+});
