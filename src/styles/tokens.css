@@ -1,0 +1,36 @@
+/* MeddieDose design tokens — from the "Prototype" page of the design canvas. */
+:root {
+  /* Color */
+  --color-bg: #f7f4ee; /* cream ground */
+  --color-surface: #ffffff;
+  --color-primary: #36557a; /* slate blue */
+  --color-primary-soft: #dfe7ef;
+  --color-on-primary: #ffffff;
+  --color-on-primary-muted: #dce5ef;
+  --color-ink: #1a2533;
+  --color-muted: #55606c;
+  --color-border: #e4e1da;
+  --color-success: #2f6b4f;
+  --color-success-soft: #ddede3;
+  --color-warning-soft: #fbefd9;
+  --color-warning-ink: #6b4a12;
+  --color-danger: #a33a3a;
+
+  /* Type */
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-serif: 'Lora', Georgia, serif;
+
+  /* Radius */
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-2xl: 18px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --screen-max-width: 430px;
+  --screen-pad-x: 20px;
+  --stack-gap: 18px;
+  --tap-min: 44px;
+}
