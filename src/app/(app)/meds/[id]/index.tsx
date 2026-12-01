@@ -1,8 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { Button } from '@/components/Button';
+import { Button, PillAction } from '@/components/Button';
 import { Chip, ChipRow, Field } from '@/components/Choice';
 import { BackButton, Card, Notice } from '@/components/Layout';
 import { Screen } from '@/components/Screen';
@@ -17,7 +17,9 @@ import {
   type Medication,
   friendlyDataError,
   getMedication,
+  listMedicationEvents,
   restartMedication,
+  type MedEvent,
   stopMedication,
 } from '@/lib/meds';
 import { useData } from '@/lib/useData';
@@ -95,6 +97,54 @@ function ScheduleDetails({ med }: { med: Medication }) {
   );
 }
 
+const kindLabel: Record<MedEvent['kind'], string> = {
+  added: 'Added',
+  changed: 'Changed',
+  stopped: 'Stopped',
+  restarted: 'Started again',
+};
+
+/** The med's history, newest first: when it was added, changed (and why), stopped or restarted. */
+function History({ medId, version }: { medId: string; version: number }) {
+  const load = useCallback(() => listMedicationEvents(medId), [medId]);
+  const { data: events, reload } = useData(load);
+  // `version` goes up after a stop or restart on this screen; reload so the new entry shows.
+  useEffect(() => {
+    if (version > 0) reload();
+  }, [version, reload]);
+  if (!events || events.length === 0) return null;
+  return (
+    <Card style={{ gap: 0, paddingBottom: 6 }}>
+      <Text variant="eyebrow" style={{ paddingBottom: 6 }}>
+        History
+      </Text>
+      {events.map((e) => (
+        <View key={e.id} style={{ gap: 4, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+            <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
+              {kindLabel[e.kind]}
+              {e.reason ? ` · ${e.reason}` : ''}
+            </Text>
+            <Text variant="meta">{new Date(e.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+          </View>
+          {e.summary
+            ? e.summary.split('\n').map((line, i) => (
+                <Text key={i} variant="meta" style={{ fontSize: 13, lineHeight: 18 }}>
+                  {line}
+                </Text>
+              ))
+            : null}
+          {e.note ? (
+            <Text variant="meta" style={{ fontSize: 13, lineHeight: 18, fontStyle: 'italic' }}>
+              “{e.note}”
+            </Text>
+          ) : null}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 export default function MedDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const load = useCallback(() => getMedication(id), [id]);
@@ -103,6 +153,7 @@ export default function MedDetail() {
   const [reason, setReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [version, setVersion] = useState(0);
 
   async function run(action: () => Promise<void>, after: () => void) {
     setBusy(true);
@@ -110,6 +161,7 @@ export default function MedDetail() {
     try {
       await action();
       after();
+      setVersion((v) => v + 1);
     } catch (e) {
       setActionError(friendlyDataError(e));
     } finally {
@@ -139,7 +191,16 @@ export default function MedDetail() {
 
   return (
     <Screen>
-      <BackButton label="MyMeds" fallback="/meds" />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <BackButton label="MyMeds" fallback="/meds" />
+        <PillAction
+          tone="light"
+          icon="pencil"
+          label="Edit"
+          accessibilityLabel={`Edit ${med.name}`}
+          onPress={() => router.push({ pathname: '/meds/[id]/edit', params: { id: med.id } })}
+        />
+      </View>
       <View style={{ gap: 4 }}>
         <Text variant="title">{med.name}</Text>
         {(med.strength || med.reason) && (
@@ -168,6 +229,8 @@ export default function MedDetail() {
         <ScheduleDetails med={med} />
         {med.isSupplement && <Text variant="meta">Supplement</Text>}
       </Card>
+
+      <History medId={med.id} version={version} />
 
       {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
 

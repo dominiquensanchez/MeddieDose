@@ -298,9 +298,9 @@ export type NewMedication = {
   | { scheduleType: 'as_needed'; quantity: number; minHours: number | null; maxPerDay: number | null }
 );
 
-export async function addMedication(input: NewMedication): Promise<string> {
-  const db = client();
-  const base = {
+/** The medication's columns for an add or edit. Columns that don't apply to the schedule type are cleared. */
+function fieldsFor(input: NewMedication) {
+  return {
     name: input.name.trim(),
     strength: input.strength?.trim() || null,
     reason: input.reason?.trim() || null,
@@ -308,38 +308,38 @@ export async function addMedication(input: NewMedication): Promise<string> {
     is_supplement: input.isSupplement,
     dose_unit: input.doseUnit,
     schedule_type: input.scheduleType,
+    dose_quantity: input.scheduleType === 'scheduled' ? null : input.quantity,
+    interval_hours:
+      input.scheduleType === 'interval' ? input.hours : input.scheduleType === 'as_needed' ? input.minHours : null,
+    interval_start: input.scheduleType === 'interval' ? input.start : null,
+    interval_end: input.scheduleType === 'interval' && input.whileAwake ? input.end : null,
+    interval_while_awake: input.scheduleType === 'interval' ? input.whileAwake : false,
+    max_doses_per_day: input.scheduleType === 'as_needed' ? input.maxPerDay : null,
   };
-  const extra =
-    input.scheduleType === 'interval'
-      ? {
-          dose_quantity: input.quantity,
-          interval_hours: input.hours,
-          interval_start: input.start,
-          interval_while_awake: input.whileAwake,
-          interval_end: input.whileAwake ? input.end : null,
-        }
-      : input.scheduleType === 'as_needed'
-        ? { dose_quantity: input.quantity, interval_hours: input.minHours, max_doses_per_day: input.maxPerDay }
-        : {};
+}
 
-  const { data: med, error } = await db.from('medications').insert({ ...base, ...extra }).select('id').single();
+const linesFor = (input: NewMedication) =>
+  input.scheduleType === 'scheduled'
+    ? input.lines.map((l) => ({ dose_time_id: l.doseTimeId, days_of_week: l.days, quantity: l.quantity }))
+    : [];
+
+export async function addMedication(input: NewMedication): Promise<string> {
+  const db = client();
+  const { data: med, error } = await db.from('medications').insert(fieldsFor(input)).select('id').single();
   if (error) throw error;
 
-  if (input.scheduleType === 'scheduled' && input.lines.length) {
-    const { error: linesError } = await db.from('medication_schedules').insert(
-      input.lines.map((l) => ({
-        medication_id: med.id,
-        dose_time_id: l.doseTimeId,
-        days_of_week: l.days,
-        quantity: l.quantity,
-      })),
-    );
+  const lines = linesFor(input);
+  if (lines.length) {
+    const { error: linesError } = await db
+      .from('medication_schedules')
+      .insert(lines.map((l) => ({ ...l, medication_id: med.id })));
     if (linesError) {
       // Don't leave a med with no schedule behind.
       await db.from('medications').delete().eq('id', med.id);
       throw linesError;
     }
   }
+  await logEvent(med.id, 'added');
   return med.id;
 }
 
@@ -353,6 +353,7 @@ export async function stopMedication(id: string, reason: string) {
     .update({ status: 'stopped', stopped_on: localDate(), stopped_reason: reason })
     .eq('id', id);
   if (error) throw error;
+  await logEvent(id, 'stopped', reason);
 }
 
 export async function restartMedication(id: string) {
@@ -361,10 +362,130 @@ export async function restartMedication(id: string) {
     .update({ status: 'active', stopped_on: null, stopped_reason: null })
     .eq('id', id);
   if (error) throw error;
+  await logEvent(id, 'restarted');
 }
 
 export async function deleteMedication(id: string) {
   const { error } = await client().from('medications').delete().eq('id', id);
+  if (error) throw error;
+}
+
+/* ---------------------------------------------------------------------------
+ * History and editing
+ * ------------------------------------------------------------------------- */
+
+export type MedEvent = {
+  id: string;
+  kind: 'added' | 'changed' | 'stopped' | 'restarted';
+  reason: string | null;
+  note: string | null;
+  summary: string | null;
+  at: string;
+};
+
+/** Reasons offered when saving an edit. */
+export const changeReasons = [
+  'Changed instructions',
+  'Dose changed',
+  'Time changed',
+  'New prescription',
+  'Corrected a mistake',
+  'Other',
+] as const;
+
+async function logEvent(medicationId: string, kind: MedEvent['kind'], reason?: string) {
+  // History is best-effort for add/stop/restart: the main change already saved.
+  await client().from('medication_events').insert({ medication_id: medicationId, kind, reason: reason ?? null });
+}
+
+export async function listMedicationEvents(medicationId: string): Promise<MedEvent[]> {
+  const { data, error } = await client()
+    .from('medication_events')
+    .select('id, kind, reason, note, summary, created_at')
+    .eq('medication_id', medicationId)
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return data.map((e) => ({ id: e.id, kind: e.kind, reason: e.reason, note: e.note, summary: e.summary, at: e.created_at }));
+}
+
+/** Full plain-language schedule, for comparing before and after an edit. */
+export function describeSchedule(
+  s:
+    | Pick<Medication, 'scheduleType' | 'doseUnit' | 'doseQuantity' | 'intervalHours' | 'intervalStart' | 'intervalEnd' | 'whileAwake' | 'maxPerDay'> & {
+        lines: { time: string; label: string; days: number[] | null; quantity: number }[];
+      },
+) {
+  const amount = (q: number | null) => formatAmount(q ?? 1, s.doseUnit);
+  if (s.scheduleType === 'as_needed') {
+    return [
+      `${amount(s.doseQuantity)} as needed`,
+      s.intervalHours ? `at least ${formatQuantity(s.intervalHours)} hr apart` : null,
+      s.maxPerDay ? `up to ${s.maxPerDay} a day` : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (s.scheduleType === 'interval' && s.intervalHours && s.intervalStart) {
+    return `${amount(s.doseQuantity)} every ${formatQuantity(s.intervalHours)} hours from ${formatTime(s.intervalStart)}${
+      s.whileAwake && s.intervalEnd ? ` until ${formatTime(s.intervalEnd)}` : ''
+    }`;
+  }
+  return [...s.lines]
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map((l) => `${amount(l.quantity)} at ${l.label} (${formatTime(l.time)}), ${formatDays(l.days).toLowerCase()}`)
+    .join('; ');
+}
+
+/** "Strength: 10 mg → 20 mg" lines for everything that differs between the saved med and the edit. */
+export function describeChanges(before: Medication, after: NewMedication, times: DoseTime[]): string {
+  const changes: string[] = [];
+  const diff = (label: string, a: string | null | undefined, b: string | null | undefined) => {
+    const x = (a ?? '').trim();
+    const y = (b ?? '').trim();
+    if (x !== y) changes.push(`${label}: ${x || '(none)'} → ${y || '(none)'}`);
+  };
+  diff('Name', before.name, after.name);
+  diff('Strength', before.strength, after.strength);
+  diff('For', before.reason, after.reason);
+  if ((before.directions ?? '').trim() !== (after.directions ?? '').trim()) changes.push('Label directions updated');
+  if (before.isSupplement !== after.isSupplement) changes.push(after.isSupplement ? 'Marked as a supplement' : 'No longer marked as a supplement');
+
+  const byId = new Map(times.map((t) => [t.id, t]));
+  const beforeText = describeSchedule({
+    ...before,
+    lines: before.lines.map((l) => ({ time: l.doseTime.time, label: l.doseTime.label, days: l.days, quantity: l.quantity })),
+  });
+  const afterText = describeSchedule({
+    scheduleType: after.scheduleType,
+    doseUnit: after.doseUnit,
+    doseQuantity: after.scheduleType === 'scheduled' ? null : after.quantity,
+    intervalHours: after.scheduleType === 'interval' ? after.hours : after.scheduleType === 'as_needed' ? after.minHours : null,
+    intervalStart: after.scheduleType === 'interval' ? after.start : null,
+    intervalEnd: after.scheduleType === 'interval' ? after.end : null,
+    whileAwake: after.scheduleType === 'interval' ? after.whileAwake : false,
+    maxPerDay: after.scheduleType === 'as_needed' ? after.maxPerDay : null,
+    lines:
+      after.scheduleType === 'scheduled'
+        ? after.lines.map((l) => {
+            const t = byId.get(l.doseTimeId);
+            return { time: t?.time ?? '00:00', label: t?.label ?? 'a dose time', days: l.days, quantity: l.quantity };
+          })
+        : [],
+  });
+  if (beforeText !== afterText) changes.push(`Schedule: ${beforeText || '(none)'} → ${afterText || '(none)'}`);
+  return changes.join('\n');
+}
+
+/** Saves an edit, its schedule and a history entry together (all or nothing). */
+export async function updateMedication(id: string, input: NewMedication, reason: string, note: string, summary: string) {
+  const { error } = await client().rpc('update_medication', {
+    p_id: id,
+    p_fields: fieldsFor(input),
+    p_lines: linesFor(input),
+    p_reason: reason,
+    p_note: note,
+    p_summary: summary,
+  });
   if (error) throw error;
 }
 
@@ -376,6 +497,7 @@ export function friendlyDataError(e: unknown) {
   if (msg.includes('dose_times_user_id_label_key')) return 'You already have a dose time with that name. Pick a different name.';
   if (msg.includes('medication_schedules_med_time_days_key'))
     return 'Two lines use the same time on the same days. Combine them, or change the days.';
+  if (msg.includes('medication not found')) return 'We couldn’t find this medication. It may have been deleted.';
   if (msg.includes('schema cache') || msg.includes('column') || (msg.includes('relation') && msg.includes('does not exist')))
     return 'The database isn’t up to date yet. (Developer: merge the latest migration.)';
   return 'Something went wrong. Please try again.';
