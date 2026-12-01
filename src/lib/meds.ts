@@ -142,7 +142,7 @@ export function scheduleSummary(med: Medication) {
  * Today
  * ------------------------------------------------------------------------- */
 
-export type TodayItem = { med: Medication; amount: string };
+export type TodayItem = { med: Medication; amount: string; quantity: number };
 export type TodaySlot = { key: string; time: string; label: string | null; items: TodayItem[] };
 
 /** Active meds due on `date`, grouped by time. Named dose times keep their name; interval doses show the time only. */
@@ -159,11 +159,11 @@ export function dosesOn(meds: Medication[], date: Date): { slots: TodaySlot[]; a
     if (med.scheduleType === 'scheduled') {
       for (const line of med.lines) {
         if (line.days && !line.days.includes(weekday)) continue;
-        add(line.doseTime.id, line.doseTime.time, line.doseTime.label, { med, amount: formatAmount(line.quantity, med.doseUnit) });
+        add(line.doseTime.id, line.doseTime.time, line.doseTime.label, { med, amount: formatAmount(line.quantity, med.doseUnit), quantity: line.quantity });
       }
     } else if (med.scheduleType === 'interval' && med.intervalHours && med.intervalStart) {
       for (const t of intervalTimes(med.intervalHours, med.intervalStart, med.whileAwake, med.intervalEnd)) {
-        add(`at:${t}`, t, null, { med, amount: formatAmount(med.doseQuantity ?? 1, med.doseUnit) });
+        add(`at:${t}`, t, null, { med, amount: formatAmount(med.doseQuantity ?? 1, med.doseUnit), quantity: med.doseQuantity ?? 1 });
       }
     }
   }
