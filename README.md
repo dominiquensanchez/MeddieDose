@@ -19,6 +19,16 @@ Built with [Expo](https://expo.dev) (React Native + TypeScript) and [Supabase](h
 
 Press `w` in the terminal to open it in a web browser instead.
 
+### Sharing with a tester somewhere else
+
+The normal QR code only works on your own Wi-Fi. To let someone elsewhere open the app in Expo Go while your computer is running it:
+
+```bash
+npm run tunnel
+```
+
+Send them the new QR code or `exp://` link. Anyone with the link can open the app until you stop the server, so share it only with testers and stop it when you're done. Each tester signs up with their own account; their data stays private to them.
+
 ## Checks
 
 ```bash
