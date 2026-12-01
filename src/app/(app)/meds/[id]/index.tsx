@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
 import { Button, PillAction } from '@/components/Button';
 import { Chip, ChipRow, Field } from '@/components/Choice';
+import { Icon } from '@/components/Icon';
 import { BackButton, Card, Notice } from '@/components/Layout';
 import { Screen } from '@/components/Screen';
 import { Text } from '@/components/Text';
@@ -105,42 +106,82 @@ const kindLabel: Record<MedEvent['kind'], string> = {
 };
 
 /** The med's history, newest first: when it was added, changed (and why), stopped or restarted. */
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** One history entry: what happened, when, and (for changes) what changed and why. */
+function HistoryEntry({ e }: { e: MedEvent }) {
+  return (
+    <View style={{ gap: 4, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+        <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
+          {kindLabel[e.kind]}
+          {e.reason ? ` · ${e.reason}` : ''}
+        </Text>
+        <Text variant="meta">{shortDate(e.at)}</Text>
+      </View>
+      {e.summary
+        ? e.summary.split('\n').map((line, i) => (
+            <Text key={i} variant="meta" style={{ fontSize: 13, lineHeight: 18 }}>
+              {line}
+            </Text>
+          ))
+        : null}
+      {e.note ? (
+        <Text variant="meta" style={{ fontSize: 13, lineHeight: 18, fontStyle: 'italic' }}>
+          “{e.note}”
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The med's history, newest first. Closed by default: the header shows how many entries
+ * there are and the latest one; tap it to see everything.
+ */
 function History({ medId, version }: { medId: string; version: number }) {
   const load = useCallback(() => listMedicationEvents(medId), [medId]);
   const { data: events, reload } = useData(load);
+  const [open, setOpen] = useState(false);
   // `version` goes up after a stop or restart on this screen; reload so the new entry shows.
   useEffect(() => {
     if (version > 0) reload();
   }, [version, reload]);
   if (!events || events.length === 0) return null;
+
+  const latest = events[0];
+  const count = `${events.length} ${events.length === 1 ? 'entry' : 'entries'}`;
   return (
-    <Card style={{ gap: 0, paddingBottom: 6 }}>
-      <Text variant="eyebrow" style={{ paddingBottom: 6 }}>
-        History
-      </Text>
-      {events.map((e) => (
-        <View key={e.id} style={{ gap: 4, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-            <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
-              {kindLabel[e.kind]}
-              {e.reason ? ` · ${e.reason}` : ''}
-            </Text>
-            <Text variant="meta">{new Date(e.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+    <Card style={{ gap: 0, paddingVertical: 4 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        aria-expanded={open}
+        accessibilityLabel={`History, ${count}`}
+        accessibilityHint={open ? 'Hides the history' : 'Shows every change'}
+        onPress={() => setOpen(!open)}
+        style={({ pressed }) => ({ minHeight: 56, justifyContent: 'center', gap: 2, opacity: pressed ? 0.7 : 1 })}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Text variant="eyebrow">History · {count}</Text>
+          <View style={{ transform: [{ rotate: open ? '-90deg' : '90deg' }] }}>
+            <Icon name="chevron" size={18} color={colors.muted} />
           </View>
-          {e.summary
-            ? e.summary.split('\n').map((line, i) => (
-                <Text key={i} variant="meta" style={{ fontSize: 13, lineHeight: 18 }}>
-                  {line}
-                </Text>
-              ))
-            : null}
-          {e.note ? (
-            <Text variant="meta" style={{ fontSize: 13, lineHeight: 18, fontStyle: 'italic' }}>
-              “{e.note}”
-            </Text>
-          ) : null}
         </View>
-      ))}
+        {!open && (
+          <Text variant="meta" numberOfLines={1}>
+            Latest: {kindLabel[latest.kind]}
+            {latest.reason ? ` · ${latest.reason}` : ''} · {shortDate(latest.at)}
+          </Text>
+        )}
+      </Pressable>
+      {open && (
+        <View style={{ paddingBottom: 6 }}>
+          {events.map((e) => (
+            <HistoryEntry key={e.id} e={e} />
+          ))}
+        </View>
+      )}
     </Card>
   );
 }
